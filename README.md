@@ -38,11 +38,29 @@ then falls back to `ask()` without context.
 On the one-core emulator, "pasta timer 12 minutes" came back as `{"action":"timer","seconds":720,"label":"pasta"}` in 52 s (most of it the
 system prompt), and the next question, with the prompt's saved state, in 7.5 s. Not yet timed on a phone.
 
+## Dictation (for Uno Keyboard)
+
+`DictationService` (`IDictation.aidl`) lets Uno Keyboard's microphone key write down what you say, on the phone. The keyboard binds to it
+(only Uno, by signing certificate, as for the assistant); Uno Lab opens the microphone, sends the keyboard a loudness figure about twenty
+times a second while you speak, and when you stop writes it all down with [Moonshine](https://github.com/moonshine-ai/moonshine) (English,
+MIT) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) and sends the text. Nothing is shown while you speak. A long dictation is
+cut at pauses by the Silero voice-activity model into pieces under 25 s, which Moonshine handles best; one dictation is at most 5 minutes.
+
+The audio stays in memory for as long as that takes: it is never written to disk, never logged and never leaves the phone (Uno Lab still
+has no network permission). The keyboard gets numbers and the words, never audio. The keyboard's binding lends Uno Lab its right to the
+microphone, so nothing of Lab's needs to be on screen. The microphone permission is asked for on the Model tab (the keyboard opens it with
+`com.everettpenne.unolab.DICTATION_SETUP` when it is needed).
+
+The speech model and the voice-activity model are in the APK (stored uncompressed, read from its assets); the recogniser is loaded when the
+keyboard binds and freed three minutes after it lets go, apart from Qwen. `speechModel` in `app/build.gradle.kts` picks the base model
+(default) or the tiny one. On the emulator, base wrote down 15 s of speech in about 0.9 s and tiny in 0.4 s.
+
 ## Install
 
 Download `UnoLab-<version>.apk` from the [Releases](https://github.com/everettpenne/UnoLab/releases) page and check it against
 `SHA256SUMS.txt`. It is arm64 only, needs Android 12 or later, and is meant for Pixels with a Tensor chip (the NPU lab needs the
-`google-edgetpu` NNAPI driver; the chat runs on any arm64 phone with about 4 GB free). The APK has no model in it.
+`google-edgetpu` NNAPI driver; the chat runs on any arm64 phone with about 4 GB free). The APK has no Qwen model in it (only dictation's
+speech model).
 
 ## Getting the model on
 
@@ -61,8 +79,13 @@ emulator, so it is moved in first.
 
 ```sh
 git submodule update --init
+scripts/fetch-speech.sh
 ANDROID_HOME=~/Library/Android/sdk ./gradlew :app:assembleDebug
 ```
+
+`scripts/fetch-speech.sh` fetches what dictation needs and the repository does not hold, into `third_party/speech/` (git-ignored):
+sherpa-onnx's Android libraries (arm64 only), the Moonshine English models and `silero_vad.onnx`, all from sherpa-onnx's GitHub releases,
+each pinned by size and SHA-256 and checked before it is unpacked. The build stops with a message naming the script if they are missing.
 
 Needs NDK 26.3.11579264 and CMake 3.22.1 from the SDK. arm64 only. llama.cpp is built for `armv8.2-a+dotprod+fp16` (every arm64 Pixel since
 the 6; the emulator's CPU has no i8mm, so i8mm kernels would crash it). The debug build is not debuggable and its native code is built as
@@ -76,4 +99,5 @@ Release: a debuggable build runs inference many times slower.
 
 ## Licence
 
-MIT (see `LICENSE`). llama.cpp is MIT; see `THIRD_PARTY_NOTICES.md`. The Qwen model is not part of this repository or the APK.
+MIT (see `LICENSE`). llama.cpp, ONNX Runtime, Moonshine (English) and Silero VAD are MIT and sherpa-onnx is Apache-2.0; see
+`THIRD_PARTY_NOTICES.md`. The Qwen model is not part of this repository or the APK.

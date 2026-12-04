@@ -10,6 +10,11 @@ val releaseVariables = listOf("UNOLAB_RELEASE_STORE_FILE", "UNOLAB_RELEASE_STORE
 val releaseValues = releaseVariables.associateWith { System.getenv(it)?.takeIf { v -> v.isNotBlank() } }
 val releaseSigning = releaseValues.values.all { it != null }
 
+// Dictation's speech model, put in the APK: "base" (more accurate, about 140 MB) or "tiny" (about 44 MB). scripts/fetch-speech.sh fetches
+// both, with sherpa-onnx's libraries and the voice-activity model, into third_party/speech (git-ignored); the build stops if they are missing.
+val speechModel = "base"
+val speech = rootProject.file("third_party/speech")
+
 android {
     namespace = "com.everettpenne.unolab"
     compileSdk = 36
@@ -41,7 +46,27 @@ android {
     buildFeatures { compose = true; aidl = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     packaging { jniLibs { useLegacyPackaging = false } }
+    sourceSets {
+        getByName("main") { assets.srcDir(speech.resolve("assets-$speechModel")); jniLibs.srcDir(speech.resolve("jniLibs")) }
+        // The test WAV that comes with the Moonshine archive (24 kHz); the instrumented test's own clips are in src/androidTest/assets.
+        getByName("androidTest") { assets.srcDir(speech.resolve("test-wavs/$speechModel")) }
+    }
+    // The models are read through the AssetManager: stored uncompressed, they are read straight out of the APK.
+    androidResources { noCompress += listOf("onnx", "ort", "txt") }
 }
+
+// Stops a build (not the unit tests) that would have no dictation in it, rather than shipping one that answers "no speech model".
+val checkSpeech by tasks.registering {
+    val needed = listOf("jniLibs/arm64-v8a/libsherpa-onnx-jni.so", "jniLibs/arm64-v8a/libonnxruntime.so",
+        "assets-$speechModel/speech/silero_vad.onnx", "assets-$speechModel/speech/moonshine/encoder_model.ort",
+        "assets-$speechModel/speech/moonshine/decoder_model_merged.ort", "assets-$speechModel/speech/moonshine/tokens.txt").map { speech.resolve(it) }
+    doLast {
+        val missing = needed.filter { !it.isFile }
+        if (missing.isNotEmpty()) throw GradleException("Dictation's speech files are missing (${missing.joinToString { it.name }}). " +
+            "Run scripts/fetch-speech.sh once, then build again.")
+    }
+}
+tasks.matching { it.name.matches(Regex("merge.*(Assets|JniLibFolders)")) }.configureEach { dependsOn(checkSpeech) }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {

@@ -5,6 +5,8 @@
         <package android:name="com.jake.duolauncher" />
     </queries>
     <!-- No network permission: the model and everything said to it stay on the phone. -->
+    <!-- The microphone, for dictation into Uno Keyboard (DictationService). Asked for in the app, the first time dictation is used. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <application android:label="Uno Lab" android:icon="@mipmap/ic_launcher" android:theme="@android:style/Theme.Material.NoActionBar"
         android:largeHeap="true" android:extractNativeLibs="false">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
@@ -29,10 +31,17 @@
                 <action android:name="com.everettpenne.unolab.ASK" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- From Uno Keyboard when dictation needs the microphone: shows the Dictation card and asks for the permission. -->
+            <intent-filter>
+                <action android:name="com.everettpenne.unolab.DICTATION_SETUP" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!-- The assistant, for Uno Launcher's search to bind to. Exported, but every call checks that the caller is Uno, signed with Uno's own key
              (AssistantService.CallerPolicy): the two apps are signed with different keys, so a signature permission cannot do it. -->
         <service android:name=".AssistantService" android:exported="true" />
+        <!-- Dictation, for Uno Keyboard to bind to. The same caller check as the assistant. -->
+        <service android:name=".DictationService" android:exported="true" />
         <!-- The system assistant role (RoleManager.ROLE_ASSISTANT): the assist gesture lands in AssistSession, which reads the screen's
              text and opens Uno's search with it. Lab holds the role rather than the launcher because Lab has no INTERNET permission. -->
         <service android:name=".AssistService" android:exported="true"

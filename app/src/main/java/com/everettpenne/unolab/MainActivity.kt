@@ -1,7 +1,11 @@
 package com.everettpenne.unolab
 
+import android.Manifest
 import android.app.role.RoleManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,20 +36,24 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.everettpenne.unolab.voice.SpeechEngine
 
 class MainActivity : ComponentActivity() {
     /** A question handed over by another app (Uno's search, or "Ask Qwen" on selected text), asked once the model is ready. */
     private var handed by mutableStateOf<String?>(null)
     /** Bumped on every resume, so returning from the system's assistant chooser re-reads whether the role was granted. */
     private var resumes by mutableIntStateOf(0)
+    /** Bumped when Uno Keyboard sends the person here to allow the microphone (ACTION_DICTATION_SETUP); back to 0 once asked. */
+    private var dictationSetup by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         handed = questionFrom(intent)
+        if (intent?.action == ACTION_DICTATION_SETUP && savedInstanceState == null) dictationSetup++
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF9BC5D7), secondary = Color(0xFFD1BE98))) {
-                Surface(Modifier.fillMaxSize(), color = Color(0xFF0E1214), contentColor = Color.White) { Lab(handed, resumes) { handed = null } }
+                Surface(Modifier.fillMaxSize(), color = Color(0xFF0E1214), contentColor = Color.White) { Lab(handed, resumes, dictationSetup, { dictationSetup = 0 }) { handed = null } }
             }
         }
     }
@@ -58,6 +66,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         questionFrom(intent)?.let { handed = it }
+        if (intent.action == ACTION_DICTATION_SETUP) dictationSetup++
     }
 
     private fun questionFrom(intent: Intent?): String? = when (intent?.action) {
@@ -69,15 +78,18 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** What another app (Uno) sends, with the question in Intent.EXTRA_TEXT. */
         const val ACTION_ASK = "com.everettpenne.unolab.ASK"
+        /** What Uno Keyboard sends when dictation needs the microphone allowed: shows the Dictation card and asks for it. */
+        const val ACTION_DICTATION_SETUP = "com.everettpenne.unolab.DICTATION_SETUP"
     }
 }
 
 @Composable
-private fun Lab(handed: String?, resumes: Int, onHandedTaken: () -> Unit) {
+private fun Lab(handed: String?, resumes: Int, dictationSetup: Int, onSetupTaken: () -> Unit, onHandedTaken: () -> Unit) {
     val vm: LabViewModel = viewModel()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     // A handed-over question goes to the chat; the view model asks it as soon as the model is ready.
     LaunchedEffect(handed) { if (handed != null) { tab = 0; vm.ask(handed); onHandedTaken() } }
+    LaunchedEffect(dictationSetup) { if (dictationSetup > 0) tab = 2 }
     Column(Modifier.fillMaxSize().systemBarsPadding()) {
         TabRow(tab, containerColor = Color.Transparent) {
             listOf("Chat", "NPU lab", "Model").forEachIndexed { i, label ->
@@ -88,7 +100,7 @@ private fun Lab(handed: String?, resumes: Int, onHandedTaken: () -> Unit) {
         when (tab) {
             0 -> Chat(vm, Modifier.weight(1f))
             1 -> NpuLab(vm, Modifier.weight(1f))
-            else -> ModelTab(vm, resumes, Modifier.weight(1f))
+            else -> ModelTab(vm, resumes, dictationSetup, onSetupTaken, Modifier.weight(1f))
         }
     }
 }
@@ -216,6 +228,41 @@ private fun AssistantRole(resumes: Int) {
     }
 }
 
+/**
+ * Dictation for Uno Keyboard: whether the microphone is allowed and the speech model is in this build. The service cannot ask for the
+ * permission itself, so the keyboard sends the person here ([MainActivity.ACTION_DICTATION_SETUP]), which asks at once if it is not granted.
+ */
+@Composable
+private fun DictationCard(resumes: Int, setup: Int, onSetupTaken: () -> Unit) {
+    val context = LocalContext.current
+    val activity = context as? ComponentActivity
+    var asked by remember { mutableIntStateOf(0) }
+    val granted = remember(resumes, asked) { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+    val model = remember { SpeechEngine.modelPresent(context) }
+    // After a refusal Android may stop showing its dialog; then only Settings can allow it.
+    var blocked by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        asked++
+        blocked = !ok && activity?.shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO) == false
+    }
+    // Asked once per request from the keyboard, not again each time the card is shown.
+    LaunchedEffect(setup) { if (setup > 0) { if (!granted) ask.launch(Manifest.permission.RECORD_AUDIO); onSetupTaken() } }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Dictation", style = MaterialTheme.typography.titleSmall)
+        Text("Speak into Uno Keyboard: the words are written down here, on this phone, with Moonshine. The sound is never saved or sent anywhere.",
+            style = MaterialTheme.typography.bodySmall)
+        Text((if (granted) "Microphone: allowed" else "Microphone: not allowed") + " · " +
+            (if (model) "speech model: in this build" else "speech model: missing from this build"),
+            style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = .6f), modifier = Modifier.testTag("dictation-status"))
+        if (!granted) {
+            if (blocked) OutlinedButton({
+                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+            }) { Text("Open settings to allow the microphone") }
+            else Button({ ask.launch(Manifest.permission.RECORD_AUDIO) }, Modifier.testTag("dictation-allow")) { Text("Allow the microphone") }
+        }
+    }
+}
+
 @Composable
 private fun ModelStatus(vm: LabViewModel) {
     when (val m = vm.model) {
@@ -229,10 +276,12 @@ private fun ModelStatus(vm: LabViewModel) {
 }
 
 @Composable
-private fun ModelTab(vm: LabViewModel, resumes: Int, modifier: Modifier) {
+private fun ModelTab(vm: LabViewModel, resumes: Int, dictationSetup: Int, onSetupTaken: () -> Unit, modifier: Modifier) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::import) }
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AssistantRole(resumes)
+        HorizontalDivider()
+        DictationCard(resumes, dictationSetup, onSetupTaken)
         HorizontalDivider()
         ModelStatus(vm)
         Row {
