@@ -283,6 +283,8 @@ private fun ModelTab(vm: LabViewModel, resumes: Int, dictationSetup: Int, onSetu
         HorizontalDivider()
         DictationCard(resumes, dictationSetup, onSetupTaken)
         HorizontalDivider()
+        UpdateCard()
+        HorizontalDivider()
         ModelStatus(vm)
         Row {
             Button({ pick.launch(arrayOf("application/octet-stream", "*/*")) }, enabled = vm.model !is ModelState.Importing && !vm.busy) { Text("Import model") }

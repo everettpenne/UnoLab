@@ -3,6 +3,9 @@
 An experimental companion to Uno Launcher for playing with on-device AI on a Pixel. It is a separate app (`com.everettpenne.unolab`), so a 1.3 GB
 model never shares memory with the launcher, and it has no network permission: nothing said to the model leaves the phone.
 
+It updates through Uno Launcher: the **Updates** card (Model tab) opens the launcher's Settings › General, and the launcher, which has network
+access, fetches Uno Lab's release from GitHub, verifies its checksum and signing key, and hands it to Android's installer.
+
 ## What it does
 
 - **Chat** with Qwen3.8-2B (Q4_K_M GGUF) on the CPU through [llama.cpp](https://github.com/ggml-org/llama.cpp) (a submodule in
